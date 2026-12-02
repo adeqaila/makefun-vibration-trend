@@ -1,764 +1,605 @@
-import math
-import json
-import os
+import math,json,os
 
-CFG = {
-    "kfac": 2.5,
-    "glim": 1.9,
-    "nbins": 300,
-    "minw": 0.5,
-    "lamp": 3.5,
-    "marg": 2.0,
-    "efl": 0.12,
-    "ekm": 3.0,
-    "sret": 0.5,
-}
+P={"kf":2.5,"gg":1.9,"bn":300,"mw":0.5,"lm":3.5,"mg":2.0,
+     "ef":0.12,"ek":3.0,"sr":0.5}
 
-
-def med(vals):
-    ordered = sorted(vals)
-    count = len(ordered)
-    if count == 0:
+def md(a):
+    s=sorted(a)
+    n=len(s)
+    if not n:
         return 0.0
-    mid = count // 2
-    if count % 2:
-        return ordered[mid]
-    return 0.5 * (ordered[mid - 1] + ordered[mid])
+    h=n//2
+    return s[h]if n%2 else 0.5*(s[h-1]+s[h])
 
-
-def mad(vals):
-    if len(vals) < 2:
+def ms(a):
+    if len(a)<2:
         return 0.0
-    center = med(vals)
-    return 1.4826 * med([abs(x - center) for x in vals])
+    c=md(a)
+    return 1.4826*md([abs(x-c)for x in a])
 
-
-def trim(times, values):
-    n = len(values)
-    if n == 0:
-        return []
-    logs = [math.log(x) if x > 0 else math.log(1e-12) for x in values]
-    ordered = sorted(logs)
-    gap_thr = None
-    biggest = 0.0
-    for i in range(n - 1):
-        gap = ordered[i + 1] - ordered[i]
-        if gap > biggest and i + 1 >= 3 and n - (i + 1) >= 3:
-            biggest = gap
-            gap_thr = 0.5 * (ordered[i] + ordered[i + 1])
-    if biggest < 0.41:
-        gap_thr = None
-    k = min(8, max(3, n // 20))
-    floor = med(ordered[:k])
-    high = ordered[int(0.9 * (n - 1))]
-    cut_thr = None
-    if floor <= high - 0.69 and sum(1 for x in ordered if x <= floor + 0.69) >= 3:
-        cand = floor + math.log(CFG["kfac"])
-        j = next((m for m, x in enumerate(ordered) if x > cand), None)
-        if j is not None and j > 0 and ordered[j] - ordered[j - 1] >= 0.3:
-            cut_thr = cand
-    cands = [x for x in (gap_thr, cut_thr) if x is not None]
-    if not cands:
+def fl(t,v):
+    n=len(v)
+    if not n:
+        return[]
+    y=[math.log(x)if x>0 else math.log(1e-12)for x in v]
+    s=sorted(y)
+    gt=None
+    bg=0.0
+    for i in range(n-1):
+        g=s[i+1]-s[i]
+        if g>bg and i+1>=3 and n-(i+1)>=3:
+            bg=g
+            gt=0.5*(s[i]+s[i+1])
+    if bg<0.41:
+        gt=None
+    k=min(8,max(3,n//20))
+    f=md(s[:k])
+    q=s[int(0.9*(n-1))]
+    ct=None
+    if f<=q-0.69 and sum(1 for x in s if x<=f+0.69)>=3:
+        cand=f+math.log(P["kf"])
+        j=next((m for m,x in enumerate(s)if x>cand),None)
+        if j is not None and j>0 and s[j]-s[j-1]>=0.3:
+            ct=cand
+    cd=[x for x in(gt,ct)if x is not None]
+    if not cd:
         return list(range(n))
-    thr = max(cands)
-    low = [i for i in range(n) if logs[i] <= thr]
-    high_idx = [i for i in range(n) if logs[i] > thr]
-    if (
-        len(high_idx) < 15
-        and high_idx
-        and times[high_idx[-1]] - times[high_idx[0]] < 14.0
-        and times[high_idx[0]] >= times[-1] - 14.0
-    ):
-        if biggest >= 1.4:
-            span = (
-                (max(logs[i] for i in low) - min(logs[i] for i in low))
-                if low
-                else 99.0
-            )
-            if span <= 1.2:
-                return high_idx
-    if len(high_idx) < 5 or len(high_idx) < 0.05 * n:
+    th=max(cd)
+    lo=[i for i in range(n)if y[i]<=th]
+    ac=[i for i in range(n)if y[i]>th]
+    if len(ac)<15 and ac and t[ac[-1]]-t[ac[0]]<14.0 and t[ac[0]]>=t[-1]-14.0:
+        if bg>=1.4:
+            lr=max(y[i]for i in lo)-min(y[i]for i in lo)if lo else 99.0
+            if lr<=1.2:
+                return ac
+    if len(ac)<5 or len(ac)<0.05*n:
         return list(range(n))
-    if low and high_idx and len(low) >= 15:
-        top = max(times[i] for i in low)
-        if sum(1 for i in high_idx if times[i] < top) <= 2:
-            window = [i for i in range(n) if times[i] <= top]
-            low_set = set(low)
-            frac = (
-                sum(1 for i in window if i in low_set) / len(window)
-                if window
-                else 0.0
-            )
-            if frac >= 0.9:
-                cover = (
-                    (top - times[0]) / (times[-1] - times[0])
-                    if times[-1] > times[0]
-                    else 0.0
-                )
-                if 0.15 <= cover <= 0.65:
+    if lo and ac and len(lo)>=15:
+        _mx=max(t[i]for i in lo)
+        if sum(1 for i in ac if t[i]<_mx)<=2:
+            _wn=[i for i in range(n)if t[i]<=_mx]
+            _ls=set(lo)
+            _lf=sum(1 for i in _wn if i in _ls)/len(_wn)if _wn else 0.0
+            if _lf>=0.9:
+                cv=(_mx-t[0])/(t[-1]-t[0])if t[-1]>t[0]else 0.0
+                if 0.15<=cv<=0.65:
                     return list(range(n))
-                if cover > 0.65:
-                    return high_idx
-    if len(low) >= 0.5 * n:
-        if (
-            len(high_idx) < 15
-            and high_idx
-            and times[high_idx[-1]] - times[high_idx[0]] >= 45.0
-        ):
-            return high_idx
-        low_times = [times[i] for i in low]
-        span = max(low_times) - min(low_times)
-        dens = len(low) / span if span > 0 else 99.0
-        avg = n / (times[-1] - times[0]) if times[-1] > times[0] else 99.0
-        if dens >= 0.5 * avg:
+                if cv>0.65:
+                    return ac
+    if len(lo)>=0.5*n:
+        if len(ac)<15 and ac and t[ac[-1]]-t[ac[0]]>=45.0:
+            return ac
+        lt=[t[i]for i in lo]
+        ls=max(lt)-min(lt)
+        ld=len(lo)/ls if ls>0 else 99.0
+        ad=n/(t[-1]-t[0])if t[-1]>t[0]else 99.0
+        if ld>=0.5*ad:
             return list(range(n))
-    return high_idx
+    return ac
 
-
-def glitch(times, values, factor):
-    n = len(values)
-    flags = [False] * n
-    if n < 3:
-        return flags
+def gl(at,av,g):
+    n=len(av)
+    o=[False]*n
+    if n<3:
+        return o
     for j in range(n):
-        near = [values[j + d] for d in (-2, -1, 1, 2) if 0 <= j + d < n]
-        if len(near) < 2:
+        nb=[av[j+d]for d in(-2,-1,1,2)if 0<=j+d<n]
+        if len(nb)<2:
             continue
-        center = med(near)
-        if values[j] > factor * center:
-            left_ok = j == 0 or values[j - 1] < values[j] / factor
-            right_ok = j == n - 1 or values[j + 1] < values[j] / factor
-            if left_ok and right_ok:
-                flags[j] = True
-    return flags
+        c=md(nb)
+        if av[j]>g*c:
+            if(j==0 or av[j-1]<av[j]/g)and(j==n-1 or av[j+1]<av[j]/g):
+                o[j]=True
+    return o
 
-
-def binning(times, logs, glitch_flags, span):
-    pts = [(times[i], logs[i]) for i in range(len(times)) if not glitch_flags[i]]
-    if not pts:
-        return [], [], []
-    t0, t1 = pts[0][0], pts[-1][0]
-    width = max(CFG["minw"], span / float(CFG["nbins"]))
-    nb = int((t1 - t0) / width) + 1
-    if nb < 1:
-        nb = 1
-    buckets = [[] for _ in range(nb)]
-    for a, b in pts:
-        buckets[min(int((a - t0) / width), nb - 1)].append(b)
-    centers, meds, weights = [], [], []
+def bn(at,ay,ag,sp):
+    pt=[(at[i],ay[i])for i in range(len(at))if not ag[i]]
+    if not pt:
+        return[],[],[]
+    t0,t1=pt[0][0],pt[-1][0]
+    w=max(P["mw"],sp/float(P["bn"]))
+    nb=int((t1-t0)/w)+1
+    if nb<1:
+        nb=1
+    sm=[[]for _ in range(nb)]
+    for a,b in pt:
+        sm[min(int((a-t0)/w),nb-1)].append(b)
+    c,m,wt=[],[],[]
     for j in range(nb):
-        if buckets[j]:
-            centers.append(t0 + (j + 0.5) * width)
-            meds.append(med(buckets[j]))
-            weights.append(len(buckets[j]))
-    return centers, meds, weights
+        if sm[j]:
+            c.append(t0+(j+0.5)*w)
+            m.append(md(sm[j]))
+            wt.append(len(sm[j]))
+    return c,m,wt
 
-
-def prefix(weights, vals):
-    n = len(weights)
-    A = [0.0] * (n + 1)
-    B = [0.0] * (n + 1)
-    C = [0.0] * (n + 1)
+def px(w,mm):
+    n=len(w)
+    A=[0.0]*(n+1)
+    B=[0.0]*(n+1)
+    C=[0.0]*(n+1)
     for i in range(n):
-        A[i + 1] = A[i] + weights[i]
-        B[i + 1] = B[i] + weights[i] * vals[i]
-        C[i + 1] = C[i] + weights[i] * vals[i] * vals[i]
-    return A, B, C
+        A[i+1]=A[i]+w[i]
+        B[i+1]=B[i]+w[i]*mm[i]
+        C[i+1]=C[i]+w[i]*mm[i]*mm[i]
+    return A,B,C
 
-
-def segerr(A, B, C, a, b):
-    W = A[b] - A[a]
-    if W <= 0:
+def se(A,B,C,a,b):
+    W=A[b]-A[a]
+    if W<=0:
         return 0.0
-    s = C[b] - C[a] - (B[b] - B[a]) ** 2 / W
-    return s if s > 0.0 else 0.0
+    s=C[b]-C[a]-(B[b]-B[a])**2/W
+    return s if s>0.0 else 0.0
 
-
-def bic(score, k, n):
-    if score <= 0.0 or n <= 0:
+def bc(s,k,n):
+    if s<=0.0 or n<=0:
         return float("inf")
-    return n * math.log(score / n) + CFG["lamp"] * k * math.log(n)
+    return n*math.log(s/n)+P["lm"]*k*math.log(n)
 
-
-def fitmods(centers, meds, weights):
-    B = len(meds)
-    A, Y, Y2 = prefix(weights, meds)
-    out = {"s0": segerr(A, Y, Y2, 0, B), "B": B}
-    if B < 6:
-        return out
-    best_step = (float("inf"), None, 0.0, 0.0)
-    for s in range(3, B - 2):
-        err = segerr(A, Y, Y2, 0, s) + segerr(A, Y, Y2, s, B)
-        if err < best_step[0]:
-            best_step = (err, s, Y[s] / A[s], (Y[B] - Y[s]) / (A[B] - A[s]))
-    out["st"] = {
-        "se": best_step[0],
-        "sp": best_step[1],
-        "pr": best_step[2],
-        "po": best_step[3],
-        "dl": best_step[3] - best_step[2],
-    }
-    T = [0.0] * (B + 1)
-    T2 = [0.0] * (B + 1)
-    TY = [0.0] * (B + 1)
-    T3 = [0.0] * (B + 1)
-    T4 = [0.0] * (B + 1)
-    T2Y = [0.0] * (B + 1)
+def fm(tc,mm,w):
+    B=len(mm)
+    A,Y,Y2=px(w,mm)
+    o={"s0":se(A,Y,Y2,0,B),"B":B}
+    if B<6:
+        return o
+    bt=(float("inf"),None,0.0,0.0)
+    for s in range(3,B-2):
+        e=se(A,Y,Y2,0,s)+se(A,Y,Y2,s,B)
+        if e<bt[0]:
+            bt=(e,s,Y[s]/A[s],(Y[B]-Y[s])/(A[B]-A[s]))
+    o["st"]={"se":bt[0],"sp":bt[1],"pr":bt[2],"po":bt[3],"dl":bt[3]-bt[2]}
+    T=[0.0]*(B+1)
+    T2=[0.0]*(B+1)
+    TY=[0.0]*(B+1)
+    T3=[0.0]*(B+1)
+    T4=[0.0]*(B+1)
+    T2Y=[0.0]*(B+1)
     for i in range(B):
-        T[i + 1] = T[i] + weights[i] * centers[i]
-        T2[i + 1] = T2[i] + weights[i] * centers[i] * centers[i]
-        T3[i + 1] = T3[i] + weights[i] * centers[i] ** 3
-        T4[i + 1] = T4[i] + weights[i] * centers[i] ** 4
-        TY[i + 1] = TY[i] + weights[i] * centers[i] * meds[i]
-        T2Y[i + 1] = T2Y[i] + weights[i] * centers[i] * centers[i] * meds[i]
-    best_rise = (float("inf"), None, 0.0, 0.0, 0.0, "linear")
-    for s in range(3, B - 2):
-        ta = centers[s]
-        pre = segerr(A, Y, Y2, 0, s)
-        L0 = Y[s] / A[s] if A[s] > 0 else 0.0
-        W = A[B] - A[s]
-        Sy = Y[B] - Y[s]
-        Su = (T[B] - T[s]) - ta * W
-        Su2 = (T2[B] - T2[s]) - 2.0 * ta * (T[B] - T[s]) + ta * ta * W
-        Suy = (TY[B] - TY[s]) - ta * Sy
-        S2 = Y2[B] - Y2[s]
-        S20 = S2 - 2.0 * L0 * Sy + L0 * L0 * W
-        if Su2 > 1e-12:
-            slope = (Suy - L0 * Su) / Su2
-            err = S20 - slope * (Suy - L0 * Su)
-            if slope > 0 and pre + max(err, 0.0) < best_rise[0]:
-                best_rise = (
-                    pre + max(err, 0.0),
-                    s,
-                    L0,
-                    slope,
-                    L0 + slope * (centers[-1] - ta),
-                    "linear",
-                )
-        Su4 = (
-            (T4[B] - T4[s])
-            - 4.0 * ta * (T3[B] - T3[s])
-            + 6.0 * ta * ta * (T2[B] - T2[s])
-            - 4.0 * ta ** 3 * (T[B] - T[s])
-            + ta ** 4 * W
-        )
-        Suy2 = (T2Y[B] - T2Y[s]) - 2.0 * ta * (TY[B] - TY[s]) + ta * ta * Sy
-        if Su4 > 1e-12:
-            coef = (Suy2 - L0 * Su2) / Su4
-            err = S20 - coef * (Suy2 - L0 * Su2)
-            if coef > 0 and pre + max(err, 0.0) < best_rise[0]:
-                best_rise = (
-                    pre + max(err, 0.0),
-                    s,
-                    L0,
-                    coef,
-                    L0 + coef * (centers[-1] - ta) ** 2,
-                    "quadratic",
-                )
-    for s in range(3, B - 2):
-        ta = centers[s]
-        pre = segerr(A, Y, Y2, 0, s)
-        L0 = Y[s] / A[s] if A[s] > 0 else 0.0
-        uu = uy = yy = 0.0
-        for j in range(s, B):
-            u = centers[j] - ta
-            r = math.sqrt(u) if u > 0 else 0.0
-            uu += weights[j] * u
-            uy += weights[j] * r * (meds[j] - L0)
-            yy += weights[j] * (meds[j] - L0) ** 2
-        if uu <= 1e-12:
+        T[i+1]=T[i]+w[i]*tc[i]
+        T2[i+1]=T2[i]+w[i]*tc[i]*tc[i]
+        T3[i+1]=T3[i]+w[i]*tc[i]**3
+        T4[i+1]=T4[i]+w[i]*tc[i]**4
+        TY[i+1]=TY[i]+w[i]*tc[i]*mm[i]
+        T2Y[i+1]=T2Y[i]+w[i]*tc[i]*tc[i]*mm[i]
+    br=(float("inf"),None,0.0,0.0,0.0,"linear")
+    for s in range(3,B-2):
+        ta=tc[s]
+        sp_=se(A,Y,Y2,0,s)
+        L0=Y[s]/A[s]if A[s]>0 else 0.0
+        W=A[B]-A[s]
+        Sy=Y[B]-Y[s]
+        Su=(T[B]-T[s])-ta*W
+        Su2=(T2[B]-T2[s])-2.0*ta*(T[B]-T[s])+ta*ta*W
+        Suy=(TY[B]-TY[s])-ta*Sy
+        S2=Y2[B]-Y2[s]
+        S20=S2-2.0*L0*Sy+L0*L0*W
+        if Su2>1e-12:
+            b=(Suy-L0*Su)/Su2
+            e=S20-b*(Suy-L0*Su)
+            if b>0 and sp_+max(e,0.0)<br[0]:
+                br=(sp_+max(e,0.0),s,L0,b,L0+b*(tc[-1]-ta),"linear")
+        Su4=((T4[B]-T4[s])-4.0*ta*(T3[B]-T3[s])
+               +6.0*ta*ta*(T2[B]-T2[s])
+               -4.0*ta**3*(T[B]-T[s])+ta**4*W)
+        Suy2=((T2Y[B]-T2Y[s])-2.0*ta*(TY[B]-TY[s])+ta*ta*Sy)
+        if Su4>1e-12:
+            a=(Suy2-L0*Su2)/Su4
+            e=S20-a*(Suy2-L0*Su2)
+            if a>0 and sp_+max(e,0.0)<br[0]:
+                br=(sp_+max(e,0.0),s,L0,a,L0+a*(tc[-1]-ta)**2,"quadratic")
+    for s in range(3,B-2):
+        ta=tc[s]
+        sp_=se(A,Y,Y2,0,s)
+        L0=Y[s]/A[s]if A[s]>0 else 0.0
+        uu=uy=yy=0.0
+        for j in range(s,B):
+            u=tc[j]-ta
+            r=math.sqrt(u)if u>0 else 0.0
+            uu+=w[j]*u
+            uy+=w[j]*r*(mm[j]-L0)
+            yy+=w[j]*(mm[j]-L0)**2
+        if uu<=1e-12:
             continue
-        a = uy / uu
-        if a <= 0:
+        a=uy/uu
+        if a<=0:
             continue
-        err = yy - a * uy
-        if pre + max(err, 0.0) < best_rise[0]:
-            best_rise = (
-                pre + max(err, 0.0),
-                s,
-                L0,
-                a,
-                L0 + a * math.sqrt(max(centers[-1] - ta, 0.0)),
-                "sqrt",
-            )
-    out["ri"] = {
-        "se": best_rise[0],
-        "sp": best_rise[1],
-        "ic": best_rise[2],
-        "sl": best_rise[3],
-        "en": best_rise[4],
-        "sh": best_rise[5],
-    }
-    best_spike = (float("inf"), None, None, 0.0, 0.0)
-    for s1 in range(2, B - 3):
-        for s2 in range(s1 + 2, B - 1):
-            err = (
-                segerr(A, Y, Y2, 0, s1)
-                + segerr(A, Y, Y2, s1, s2)
-                + segerr(A, Y, Y2, s2, B)
-            )
-            if err < best_spike[0]:
-                l0 = (Y[s1] + (Y[B] - Y[s2])) / (A[s1] + (A[B] - A[s2]))
-                l1 = (Y[s2] - Y[s1]) / (A[s2] - A[s1])
-                best_spike = (err, s1, s2, l0, l1)
-    out["sk"] = {
-        "se": best_spike[0],
-        "s1": best_spike[1],
-        "s2": best_spike[2],
-        "l0": best_spike[3],
-        "l1": best_spike[4],
-        "dl": best_spike[4] - best_spike[3],
-    }
-    return out
+        e=yy-a*uy
+        if sp_+max(e,0.0)<br[0]:
+            br=(sp_+max(e,0.0),s,L0,a,L0+a*math.sqrt(max(tc[-1]-ta,0.0)),"sqrt")
+    o["ri"]={"se":br[0],"sp":br[1],"ic":br[2],"sl":br[3],"en":br[4],"sh":br[5]}
+    bk=(float("inf"),None,None,0.0,0.0)
+    for s1 in range(2,B-3):
+        for s2 in range(s1+2,B-1):
+            e=se(A,Y,Y2,0,s1)+se(A,Y,Y2,s1,s2)+se(A,Y,Y2,s2,B)
+            if e<bk[0]:
+                l0=(Y[s1]+(Y[B]-Y[s2]))/(A[s1]+(A[B]-A[s2]))
+                l1=(Y[s2]-Y[s1])/(A[s2]-A[s1])
+                bk=(e,s1,s2,l0,l1)
+    o["sk"]={"se":bk[0],"s1":bk[1],"s2":bk[2],"l0":bk[3],"l1":bk[4],"dl":bk[4]-bk[3]}
+    return o
 
-
-def tailclimb(times, logs, glitch_flags, eps):
-    idx = [i for i in range(len(times)) if not glitch_flags[i]]
-    if len(idx) < 4:
+def rc(at,ay,ag,el):
+    ix=[i for i in range(len(at))if not ag[i]]
+    if len(ix)<4:
         return False
-    last_t = times[idx[-1]]
-    cap = max(0.6 * eps, 0.25)
-    for K in (5, 4, 3, 2):
-        if len(idx) <= K:
+    tl=at[ix[-1]]
+    th=max(0.6*el,0.25)
+    for K in(5,4,3,2):
+        if len(ix)<=K:
             continue
-        tail = idx[-K:]
-        head = idx[:-K]
-        base = med([logs[i] for i in head[-12:]])
-        tail_vals = [logs[i] for i in tail]
-        if med(tail_vals) - base < eps:
+        tl_=ix[-K:]
+        pr=ix[:-K]
+        bs=md([ay[i]for i in pr[-12:]])
+        tv=[ay[i]for i in tl_]
+        if md(tv)-bs<el:
             continue
-        if sum(1 for x in tail_vals if x > base + 0.5 * eps) < K - 1:
+        if sum(1 for x in tv if x>bs+0.5*el)<K-1:
             continue
-        if tail_vals[-1] - base <= 0.35:
+        if ay[tl_[-1]]-bs<=0.35:
             continue
-        if med([logs[i] for i in head[-3:]]) - base > cap:
+        if md([ay[i]for i in pr[-3:]])-bs>th:
             continue
-        if last_t - 0.5 * (times[head[-1]] + times[tail[0]]) >= 7.0:
+        if tl-0.5*(at[pr[-1]]+at[tl_[0]])>=7.0:
             continue
-        if (
-            times[tail[0]] - times[head[-1]] > 5.0
-            and logs[tail[-1]] < logs[tail[0]] - 0.25
-        ):
+        if at[tl_[0]]-at[pr[-1]]>5.0 and ay[tl_[-1]]<ay[tl_[0]]-0.25:
             continue
-        early = [logs[i] for i in head if times[i] < times[head[-1]] - 14.0]
-        if len(early) >= 5 and med(early) > base + cap:
+        er=[ay[i]for i in pr if at[i]<at[pr[-1]]-14.0]
+        if len(er)>=5 and md(er)>bs+th:
             continue
         return True
     return False
 
-
-def winbins(times, logs, glitch_flags, lo, hi, bw=0.5):
-    pts = [
-        (times[i], logs[i])
-        for i in range(len(times))
-        if not glitch_flags[i] and lo <= times[i] <= hi
-    ]
-    if len(pts) < 6:
-        return [], [], []
-    t0 = pts[0][0]
-    nb = max(2, int((pts[-1][0] - t0) / bw) + 1)
-    buckets = [[] for _ in range(nb)]
-    for a, b in pts:
-        buckets[min(int((a - t0) / bw), nb - 1)].append(b)
-    centers, meds, weights = [], [], []
+def fb(at,ay,ag,lo,hi,bw=0.5):
+    pt=[(at[i],ay[i])for i in range(len(at))if not ag[i]and lo<=at[i]<=hi]
+    if len(pt)<6:
+        return[],[],[]
+    t0=pt[0][0]
+    nb=max(2,int((pt[-1][0]-t0)/bw)+1)
+    bs=[[]for _ in range(nb)]
+    for a,b in pt:
+        bs[min(int((a-t0)/bw),nb-1)].append(b)
+    c,m,w=[],[],[]
     for j in range(nb):
-        if buckets[j]:
-            centers.append(t0 + (j + 0.5) * bw)
-            meds.append(med(buckets[j]))
-            weights.append(len(buckets[j]))
-    return centers, meds, weights
+        if bs[j]:
+            c.append(t0+(j+0.5)*bw)
+            m.append(md(bs[j]))
+            w.append(len(bs[j]))
+    return c,m,w
 
-
-def rise_onset(times, logs, glitch_flags, target):
-    centers, meds, weights = winbins(
-        times, logs, glitch_flags, target - 40.0, target + 60.0
-    )
-    B = len(meds)
-    if B < 8:
-        return target
-    end = times[-1]
-    scored = []
+def rr(at,ay,ag,ta):
+    tc,mm,w=fb(at,ay,ag,ta-40.0,ta+60.0)
+    B=len(mm)
+    if B<8:
+        return ta
+    tend=at[-1]
+    sc=[]
     for ci in range(B):
-        t2 = centers[ci]
-        if abs(t2 - target) > 30.0:
+        t2=tc[ci]
+        if abs(t2-ta)>30.0:
             continue
-        pre = [(meds[j], weights[j]) for j in range(B) if centers[j] < t2]
-        post = [(centers[j], meds[j], weights[j]) for j in range(B) if centers[j] >= t2]
-        if len(pre) < 3 or len(post) < 3:
+        pr=[(mm[j],w[j])for j in range(B)if tc[j]<t2]
+        po=[(tc[j],mm[j],w[j])for j in range(B)if tc[j]>=t2]
+        if len(pr)<3 or len(po)<3:
             continue
-        wsum = sum(x[1] for x in pre)
-        level = sum(x[0] * x[1] for x in pre) / wsum
-        spread = sum(x[1] * (x[0] - level) ** 2 for x in pre)
-        horizon = max(end - t2, 1.0)
-        best = float("inf")
-        for kind in ("lin", "quad", "sqrt", "mixn"):
-            dn = su = sy = 0.0
-            for c, m, ww in post:
-                u = c - t2
-                if kind == "lin":
-                    z = u
-                elif kind == "quad":
-                    z = u * u
-                elif kind == "sqrt":
-                    z = math.sqrt(max(u, 0.0))
+        Wp=sum(x[1]for x in pr)
+        L0=sum(x[0]*x[1]for x in pr)/Wp
+        sp_=sum(x[1]*(x[0]-L0)**2 for x in pr)
+        D=max(tend-t2,1.0)
+        s=float("inf")
+        for kind in("lin","quad","sqrt","mixn"):
+            dn=su=sy=0.0
+            for c,m,ww in po:
+                u=c-t2
+                if kind=="lin":
+                    z=u
+                elif kind=="quad":
+                    z=u*u
+                elif kind=="sqrt":
+                    z=math.sqrt(max(u,0.0))
                 else:
-                    q = u / horizon
-                    z = 0.5 * q + 0.5 * q * q
-                dn += ww * z * z
-                su += ww * z * (m - level)
-                sy += ww * (m - level) ** 2
-            if dn <= 1e-12:
+                    q=u/D
+                    z=0.5*q+0.5*q*q
+                dn+=ww*z*z
+                su+=ww*z*(m-L0)
+                sy+=ww*(m-L0)**2
+            if dn<=1e-12:
                 continue
-            a = su / dn
-            if a <= 0:
+            a=su/dn
+            if a<=0:
                 continue
-            best = min(best, sy - a * su)
-        if best < float("inf"):
-            scored.append((spread + best, t2))
-    if not scored:
-        return target
-    return min(scored)[1]
+            s=min(s,sy-a*su)
+        if s<float("inf"):
+            sc.append((sp_+s,t2))
+    if not sc:
+        return ta
+    return min(sc)[1]
 
-
-def step_onset(times, logs, glitch_flags, target, pre_level, post_level, eps):
-    pts = sorted(
-        (times[i], logs[i]) for i in range(len(times)) if not glitch_flags[i]
-    )
-    if len(pts) >= 8:
-        win = [(a, y) for a, y in pts if target - 20.0 <= a <= target + 15.0]
-        jump = post_level - pre_level
-        if len(win) >= 8 and jump > 0:
-            nw = len(win)
-            sy = [0.0] * (nw + 1)
-            s2 = [0.0] * (nw + 1)
+def rs(at,ay,ag,ta,pr_,po_,el):
+    pt=sorted((at[i],ay[i])for i in range(len(at))if not ag[i])
+    if len(pt)>=8:
+        win=[(a,y)for a,y in pt if ta-20.0<=a<=ta+15.0]
+        dl=po_-pr_
+        if len(win)>=8 and dl>0:
+            nw=len(win)
+            sy=[0.0]*(nw+1)
+            s2=[0.0]*(nw+1)
             for i in range(nw):
-                sy[i + 1] = sy[i] + win[i][1]
-                s2[i + 1] = s2[i] + win[i][1] * win[i][1]
-            best = (float("inf"), None)
-            for k in range(3, nw - 2):
-                mp = sy[k] / k
-                mq = (sy[nw] - sy[k]) / (nw - k)
-                if mq - mp < 0.5 * jump:
+                sy[i+1]=sy[i]+win[i][1]
+                s2[i+1]=s2[i]+win[i][1]*win[i][1]
+            best=(float("inf"),None)
+            for k in range(3,nw-2):
+                mp=sy[k]/k
+                mq=(sy[nw]-sy[k])/(nw-k)
+                if mq-mp<0.5*dl:
                     continue
-                err = (s2[k] - sy[k] * sy[k] / k) + (
-                    (s2[nw] - s2[k]) - (sy[nw] - sy[k]) ** 2 / (nw - k)
-                )
-                if err < best[0]:
-                    best = (err, k)
-            if best[1] is not None:
-                k = best[1]
-                est = 0.5 * (win[k - 1][0] + win[k][0])
-                vals = [logs[i] for i in range(len(times)) if not glitch_flags[i]]
-                diffs = [vals[i + 1] - vals[i] for i in range(len(vals) - 1)]
-                sg = min(max(mad(diffs) / math.sqrt(2.0), 0.02), 0.6)
-                thr = pre_level + max(1.5 * sg, 0.25 * jump)
-                j = k - 1
-                while j >= 0 and win[j][1] > thr:
-                    j -= 1
-                if j + 1 < k:
-                    if j >= 0:
-                        return 0.5 * (win[j][0] + win[j + 1][0])
-                    return win[0][0]
+                e=(s2[k]-sy[k]*sy[k]/k)+((s2[nw]-s2[k])-(sy[nw]-sy[k])**2/(nw-k))
+                if e<best[0]:
+                    best=(e,k)
+            if best[1]is not None:
+                k=best[1]
+                est=0.5*(win[k-1][0]+win[k][0])
+                vals=[ay[i]for i in range(len(at))if not ag[i]]
+                df=[vals[i+1]-vals[i]for i in range(len(vals)-1)]
+                sg=min(max(ms(df)/math.sqrt(2.0),0.02),0.6)
+                th=pr_+max(1.5*sg,0.25*dl)
+                j=k-1
+                while j>=0 and win[j][1]>th:
+                    j-=1
+                if j+1<k:
+                    return 0.5*(win[j][0]+win[j+1][0])if j>=0 else win[0][0]
                 return est
-    if len(pts) < 8:
-        return target
-    nw = sum(
-        1
-        for i in range(len(times))
-        if not glitch_flags[i] and target - 15.0 <= times[i] <= target + 15.0
-    )
-    centers, meds, weights = winbins(times, logs, glitch_flags, target - 15.0, target + 15.0)
-    if nw < 8:
-        centers, meds, weights = winbins(times, logs, glitch_flags, times[0], times[-1])
-    if len(meds) < 4:
-        return target
-    A, Y, Y2 = prefix(weights, meds)
-    B = len(meds)
-    best = (float("inf"), None)
-    for s in range(2, B - 1):
-        err = segerr(A, Y, Y2, 0, s) + segerr(A, Y, Y2, s, B)
-        if err < best[0]:
-            best = (err, s)
-    s = best[1]
+    if len(pt)<8:
+        return ta
+    nw=sum(1 for i in range(len(at))if not ag[i]and ta-15.0<=at[i]<=ta+15.0)
+    c,m,w=fb(at,ay,ag,ta-15.0,ta+15.0)
+    if nw<8:
+        c,m,w=fb(at,ay,ag,at[0],at[-1])
+    if len(m)<4:
+        return ta
+    A,Y,Y2=px(w,m)
+    B=len(m)
+    bt=(float("inf"),None)
+    for s in range(2,B-1):
+        e=se(A,Y,Y2,0,s)+se(A,Y,Y2,s,B)
+        if e<bt[0]:
+            bt=(e,s)
+    s=bt[1]
     if s is None:
-        return target
-    st = s
-    if pre_level is not None and post_level is not None:
-        thr = pre_level + max(0.25 * (post_level - pre_level), 0.5 * eps)
-        j = s - 1
-        while j >= 0 and meds[j] > thr:
-            st = j
-            j -= 1
-    edge = centers[st] - 0.25 if st < s else centers[s]
-    prev = nxt = None
-    for a, _ in pts:
-        if a < edge:
-            prev = a
-        elif nxt is None:
-            nxt = a
+        return ta
+    st=s
+    if pr_ is not None and po_ is not None:
+        th=pr_+max(0.25*(po_-pr_),0.5*el)
+        j=s-1
+        while j>=0 and m[j]>th:
+            st=j
+            j-=1
+    eg=c[st]-0.25 if st<s else c[s]
+    pv=nx=None
+    for a,_ in pt:
+        if a<eg:
+            pv=a
+        elif nx is None:
+            nx=a
             break
-    if prev is not None and nxt is not None:
-        return 0.5 * (prev + nxt)
-    return edge
+    if pv is not None and nx is not None:
+        return 0.5*(pv+nx)
+    return eg
 
-
-def walkback(times, logs, glitch_flags, lo, hi, base, eps):
-    idx = [
-        i
-        for i in range(len(times))
-        if not glitch_flags[i] and lo <= times[i] <= hi
-    ]
-    if len(idx) < 2:
+def wt(at,ay,ag,lo,hi,bs,el):
+    ix=[i for i in range(len(at))if not ag[i]and lo<=at[i]<=hi]
+    if len(ix)<2:
         return False
-    peak = max(logs[i] for i in idx)
-    jump = peak - base
-    if jump < eps:
+    pk=max(ay[i]for i in ix)
+    dl=pk-bs
+    if dl<el:
         return False
-    start = None
-    for i in idx:
-        if logs[i] > base + 0.5 * jump:
-            start = i
+    st=None
+    for i in ix:
+        if ay[i]>bs+0.5*dl:
+            st=i
             break
-    if start is None:
+    if st is None:
         return False
-    prev_times = [
-        times[i]
-        for i in range(len(times))
-        if not glitch_flags[i] and times[i] < times[start] - 1e-9
-    ]
-    gap = times[start] - prev_times[-1] if prev_times else 99.0
-    if gap <= 2.5:
+    pv=[at[i]for i in range(len(at))if not ag[i]and at[i]<at[st]-1e-9]
+    gp=at[st]-pv[-1]if pv else 99.0
+    if gp<=2.5:
         return False
-    run = []
-    on = False
-    for i in idx:
-        if times[i] < times[start] - 1e-9:
+    rn=[]
+    on=False
+    for i in ix:
+        if at[i]<at[st]-1e-9:
             continue
-        if logs[i] > base + 0.25 * jump:
-            on = True
-            run.append((times[i], logs[i]))
+        if ay[i]>bs+0.25*dl:
+            on=True
+            rn.append((at[i],ay[i]))
         elif on:
             break
-    if not run or len(run) > 5:
+    if not rn or len(rn)>5:
         return False
-    if len(run) > 1 and run[-1][0] - run[0][0] > 6.0:
+    if len(rn)>1 and rn[-1][0]-rn[0][0]>6.0:
         return False
-    vals = [v for _, v in run]
-    if vals[0] < max(vals) - 0.1:
+    vl=[v for _,v in rn]
+    if vl[0]<max(vl)-0.1:
         return False
-    if len(vals) >= 2 and vals[-1] > vals[0] - 0.15:
+    if len(vl)>=2 and vl[-1]>vl[0]-0.15:
         return False
-    after = [logs[i] for i in idx if times[i] > run[-1][0]][:3]
-    if after and med(after) - base > 0.75 * eps:
+    af=[ay[i]for i in ix if at[i]>rn[-1][0]][:3]
+    if af and md(af)-bs>0.75*el:
         return False
     return True
 
-
-def flat_after(centers, meds, onset, end):
-    post = [(c, v) for c, v in zip(centers, meds) if c >= onset]
-    if len(post) < 6:
+def _flat(tc,mm,on,end):
+    post=[(c,v) for c,v in zip(tc,mm) if c>=on]
+    if len(post)<6:
         return False
-    early = [v for c, v in post if onset + 12 <= c <= onset + 25]
-    late = [v for c, v in post if c >= end - 15]
-    if not early or not late:
+    er=[v for c,v in post if on+12<=c<=on+25]
+    lt=[v for c,v in post if c>=end-15]
+    if not er or not lt:
         return False
-    d1 = med(late) - med(early)
-    p0 = onset + 12.0
-    third = (end - p0) / 3.0
-    e2 = [v for c, v in post if p0 <= c < p0 + third]
-    l2 = [v for c, v in post if c >= p0 + 2 * third]
+    f1=md(lt)-md(er)
+    p0=on+12.0
+    th=(end-p0)/3.0
+    e2=[v for c,v in post if p0<=c<p0+th]
+    l2=[v for c,v in post if c>=p0+2*th]
     if not e2 or not l2:
         return False
-    d2 = med(l2) - med(e2)
-    return d1 < 0.20 and d2 < 0.18
+    f2=md(l2)-md(e2)
+    return f1<0.20 and f2<0.18
 
+def classify(t,v):
+    n=len(t)
+    if n==0:
+        return("insufficient_data",None)
+    od=sorted(range(n),key=lambda i:t[i])
+    t=[t[i]for i in od]
+    v=[v[i]for i in od]
+    y=[math.log(x)if x>0 else math.log(1e-12)for x in v]
+    ac=fl(t,v)
+    at=[t[i]for i in ac]
+    av=[v[i]for i in ac]
+    ay=[y[i]for i in ac]
+    na=len(ac)
+    sp=(at[-1]-at[0])if na else 0.0
+    if na<15 or sp<14.0:
+        return("insufficient_data",None)
+    ag=gl(at,av,P["gg"])
+    cy=[ay[i]for i in range(na)if not ag[i]]
+    if len(cy)<8:
+        return("no_change",None)
+    df=[cy[i+1]-cy[i]for i in range(len(cy)-1)]
+    sr_=min(max(ms(df)/math.sqrt(2.0),0.02),0.6)
+    el=max(P["ef"],P["ek"]*sr_)
+    tc,mm,w=bn(at,ay,ag,sp)
+    B=len(mm)
+    if B<6:
+        return("no_change",None)
+    ft=fm(tc,mm,w)
+    b0=bc(ft["s0"],1,float(B))
+    cd=[]
+    st=ft.get("st")
+    if st and st["sp"]is not None and st["dl"]>=el:
+        cd.append(("step",bc(st["se"],3,float(B)),st))
+    ri=ft.get("ri")
+    if ri and ri["sp"]is not None and ri["sl"]>0 and ri["en"]-ri["ic"]>=el:
+        cd.append(("rise",bc(ri["se"],3,float(B)),ri))
+    sk=ft.get("sk")
+    if sk and sk["s1"]is not None and sk["dl"]>=el:
+        cd.append(("spike",bc(sk["se"],4,float(B)),sk))
+    cd.sort(key=lambda c:c[1])
 
-def classify(t, v):
-    n = len(t)
-    if n == 0:
-        return ("insufficient_data", None)
-    order = sorted(range(n), key=lambda i: t[i])
-    t = [t[i] for i in order]
-    v = [v[i] for i in order]
-    y = [math.log(x) if x > 0 else math.log(1e-12) for x in v]
-    kept = trim(t, v)
-    at = [t[i] for i in kept]
-    av = [v[i] for i in kept]
-    ay = [y[i] for i in kept]
-    na = len(kept)
-    span = (at[-1] - at[0]) if na else 0.0
-    if na < 15 or span < 14.0:
-        return ("insufficient_data", None)
-    gl = glitch(at, av, CFG["glim"])
-    clean = [ay[i] for i in range(na) if not gl[i]]
-    if len(clean) < 8:
-        return ("no_change", None)
-    diffs = [clean[i + 1] - clean[i] for i in range(len(clean) - 1)]
-    noise = min(max(mad(diffs) / math.sqrt(2.0), 0.02), 0.6)
-    elev = max(CFG["efl"], CFG["ekm"] * noise)
-    tc, mm, w = binning(at, ay, gl, span)
-    B = len(mm)
-    if B < 6:
-        return ("no_change", None)
-    fits = fitmods(tc, mm, w)
-    base_bic = bic(fits["s0"], 1, float(B))
-    cands = []
-    step_fit = fits.get("st")
-    if step_fit and step_fit["sp"] is not None and step_fit["dl"] >= elev:
-        cands.append(("step", bic(step_fit["se"], 3, float(B)), step_fit))
-    rise_fit = fits.get("ri")
-    if (
-        rise_fit
-        and rise_fit["sp"] is not None
-        and rise_fit["sl"] > 0
-        and rise_fit["en"] - rise_fit["ic"] >= elev
-    ):
-        cands.append(("rise", bic(rise_fit["se"], 3, float(B)), rise_fit))
-    spike_fit = fits.get("sk")
-    if spike_fit and spike_fit["s1"] is not None and spike_fit["dl"] >= elev:
-        cands.append(("spike", bic(spike_fit["se"], 4, float(B)), spike_fit))
-    cands.sort(key=lambda c: c[1])
-
-    if len(cands) >= 2 and cands[0][0] == "rise":
-        for j in range(1, len(cands)):
-            if cands[j][0] == "step" and cands[j][1] - cands[0][1] < 5.0:
-                cands[0], cands[j] = cands[j], cands[0]
+    if len(cd)>=2 and cd[0][0]=="rise":
+        for j in range(1,len(cd)):
+            if cd[j][0]=="step" and cd[j][1]-cd[0][1]<5.0:
+                cd[0],cd[j]=cd[j],cd[0]
                 break
 
-    def support(sb):
-        after = [
-            i for i in range(len(at)) if not gl[i] and at[i] >= tc[sb] - 1e-9
-        ]
-        before = [
-            i for i in range(len(at)) if not gl[i] and at[i] < tc[sb] - 1e-9
-        ]
-        if not after or not before:
-            return (0, 0.0, 0, 0.0)
-        return (
-            len(after),
-            at[after[-1]] - at[after[0]],
-            len(before),
-            at[before[-1]] - at[before[0]],
-        )
+    def ps(sb):
+        ix=[i for i in range(len(at))if not ag[i]and at[i]>=tc[sb]-1e-9]
+        pr=[i for i in range(len(at))if not ag[i]and at[i]<tc[sb]-1e-9]
+        if not ix or not pr:
+            return(0,0.0,0,0.0)
+        return(len(ix),at[ix[-1]]-at[ix[0]],len(pr),at[pr[-1]]-at[pr[0]])
 
-    def cover_ok(sb):
-        pn, ps_, qn, qs = support(sb)
-        return pn >= 7 and ps_ >= 14.0 and qn >= 6 and qs >= 10.0
+    def cf(sb):
+        pn,ps_,qn,qs=ps(sb)
+        return pn>=7 and ps_>=14.0 and qn>=6 and qs>=10.0
 
-    def nearest_cover(sb):
-        if cover_ok(sb):
+    def cn(sb):
+        if cf(sb):
             return sb
-        t0 = tc[sb]
-        best = None
+        t0=tc[sb]
+        bt=None
         for s in range(len(tc)):
-            if abs(tc[s] - t0) <= 10.0 and cover_ok(s):
-                if best is None or abs(tc[s] - t0) < abs(tc[best] - t0):
-                    best = s
-        return best
+            if abs(tc[s]-t0)<=10.0 and cf(s):
+                if bt is None or abs(tc[s]-t0)<abs(tc[bt]-t0):
+                    bt=s
+        return bt
 
-    def tail_ok(onset):
-        post = [i for i in range(len(at)) if not gl[i] and at[i] >= onset - 1e-9]
-        if len(post) < 7:
+    def post_ok(on):
+        po=[i for i in range(len(at))if not ag[i]and at[i]>=on-1e-9]
+        if len(po)<7:
             return False
-        return at[post[-1]] - at[post[0]] >= 14.0
+        return at[po[-1]]-at[po[0]]>=14.0
 
-    tail_flag = tailclimb(at, ay, gl, elev)
-    for kind, score, fit in cands:
-        if fit is None:
+    rc_flag=rc(at,ay,ag,el)
+    for kd,bic,f in cd:
+        if f is None:
             continue
-        if score >= base_bic - CFG["marg"]:
+
+        if bic>=b0-P["mg"]:
             break
-        if kind == "step":
-            s = nearest_cover(fit["sp"])
+        if kd=="step":
+            s=cn(f["sp"])
             if s is None:
-                if tail_flag:
-                    return ("insufficient_data", None)
+
+                if rc_flag:
+                    return("insufficient_data",None)
                 continue
-            tail_vals = mm[s:]
-            if len(tail_vals) >= 4:
-                late = med(tail_vals[-max(2, len(tail_vals) // 3):])
-                early = med(tail_vals[:max(2, len(tail_vals) // 3)])
-                if (
-                    late - early > max(0.15, 0.5 * fit["dl"])
-                    and rise_fit is not None
-                    and rise_fit["sl"] > 0
-                    and rise_fit["se"] < step_fit["se"] * 1.15
-                ):
-                    onset = rise_onset(at, ay, gl, tc[rise_fit["sp"]])
-                    if tail_ok(onset):
-                        return ("sustained_rise", float(onset))
+            pm=mm[s:]
+            if len(pm)>=4:
+                lt=md(pm[-max(2,len(pm)//3):])
+                er=md(pm[:max(2,len(pm)//3)])
+                if(lt-er>max(0.15,0.5*f["dl"])and ri is not None
+                        and ri["sl"]>0 and ri["se"]<st["se"]*1.15):
+                    on=rr(at,ay,ag,tc[ri["sp"]])
+                    if post_ok(on):
+                        return("sustained_rise",float(on))
                     continue
-            onset = step_onset(at, ay, gl, tc[s], fit["pr"], fit["po"], elev)
-            if not tail_ok(onset):
-                if tail_flag:
-                    return ("insufficient_data", None)
+            on=rs(at,ay,ag,tc[s],f["pr"],f["po"],el)
+            if not post_ok(on):
+                if rc_flag:
+                    return("insufficient_data",None)
                 continue
-            if walkback(at, ay, gl, tc[s] - 10.0, tc[s] + 15.0, fit["pr"], elev):
-                return ("no_change", None)
-            return ("step_stable", float(onset))
-        elif kind == "rise":
-            s = nearest_cover(fit["sp"])
+            if wt(at,ay,ag,tc[s]-10.0,tc[s]+15.0,f["pr"],el):
+                return("no_change",None)
+            return("step_stable",float(on))
+        elif kd=="rise":
+            s=cn(f["sp"])
             if s is None:
-                if tail_flag:
-                    return ("insufficient_data", None)
+                if rc_flag:
+                    return("insufficient_data",None)
                 continue
-            onset = rise_onset(at, ay, gl, tc[s])
-            if not tail_ok(onset):
-                if tail_flag:
-                    return ("insufficient_data", None)
+            on=rr(at,ay,ag,tc[s])
+            if not post_ok(on):
+                if rc_flag:
+                    return("insufficient_data",None)
                 continue
-            if flat_after(tc, mm, onset, at[-1]) and any(
-                k == "step" for k, _, _ in cands
-            ):
+            if _flat(tc,mm,on,at[-1]) and any(k=="step" for k,_,_ in cd):
                 continue
-            return ("sustained_rise", float(onset))
-        elif kind == "spike":
-            s1 = nearest_cover(fit["s1"])
+            return("sustained_rise",float(on))
+        elif kd=="spike":
+            s1=cn(f["s1"])
             if s1 is None:
-                if tail_flag:
-                    return ("insufficient_data", None)
+                if rc_flag:
+                    return("insufficient_data",None)
                 continue
-            thr = fit["l0"] + 0.5 * (fit["l1"] - fit["l0"])
-            window = [
-                i
-                for i in range(len(at))
-                if not gl[i] and tc[fit["s1"]] <= at[i] <= tc[fit["s2"]]
-            ]
-            cnt = sum(1 for i in window if ay[i] > thr)
-            if cnt <= 2 and (
-                cnt < len(window) or tc[fit["s2"]] - tc[fit["s1"]] < 5.0
-            ):
+            _thr=f["l0"]+0.5*(f["l1"]-f["l0"])
+            _inw=[i for i in range(len(at)) if not ag[i] and tc[f["s1"]]<=at[i]<=tc[f["s2"]]]
+            _cnt=sum(1 for i in _inw if ay[i]>_thr)
+            if _cnt<=2 and (_cnt<len(_inw) or tc[f["s2"]]-tc[f["s1"]]<5.0):
                 continue
-            tail = mm[max(fit["s2"], B - max(3, B // 5)):]
-            level = med(tail) if tail else fit["l0"]
-            if level - fit["l0"] > CFG["sret"] * (fit["l1"] - fit["l0"]):
+            lb=mm[max(f["s2"],B-max(3,B//5)):]
+            ll=md(lb)if lb else f["l0"]
+            if ll-f["l0"]>P["sr"]*(f["l1"]-f["l0"]):
                 continue
-            onset = step_onset(at, ay, gl, tc[s1], fit["l0"], fit["l1"], elev)
-            if not tail_ok(onset):
-                if tail_flag:
-                    return ("insufficient_data", None)
+            on=rs(at,ay,ag,tc[s1],f["l0"],f["l1"],el)
+            if not post_ok(on):
+                if rc_flag:
+                    return("insufficient_data",None)
                 continue
-            if walkback(
-                at, ay, gl, tc[s1] - 10.0, tc[fit["s2"]] + 15.0, fit["l0"], elev
-            ):
-                return ("no_change", None)
-            return ("spike_recovery", float(onset))
-    if tail_flag:
-        return ("insufficient_data", None)
-    return ("no_change", None)
+            if wt(at,ay,ag,tc[s1]-10.0,tc[f["s2"]]+15.0,f["l0"],el):
+                return("no_change",None)
+            return("spike_recovery",float(on))
+    if rc_flag:
+        return("insufficient_data",None)
+    return("no_change",None)
 
+S=classify
 
-S = classify
-
-
-if __name__ == "__main__":
-    in_dir = os.environ["MAKEFUN_INPUT_DIR"] + "/"
-    out_dir = os.environ["MAKEFUN_OUTPUT_DIR"] + "/"
-    for name in os.listdir(in_dir):
-        if ".in" in name:
-            data = json.load(open(in_dir + name))
-            label, onset = S(data["timestamps"], data["values"])
-            json.dump(
-                {"label": label, "onset_time": onset},
-                open(out_dir + name[:-3] + ".out", "w"),
-            )
+if __name__=="__main__":
+    i=os.environ["MAKEFUN_INPUT_DIR"]+"/"
+    o=os.environ["MAKEFUN_OUTPUT_DIR"]+"/"
+    for n in os.listdir(i):
+        if ".in" in n:
+            d=json.load(open(i+n))
+            a,b=S(d["timestamps"],d["values"])
+            json.dump({"label":a,"onset_time":b},open(o+n[:-3]+".out","w"))
